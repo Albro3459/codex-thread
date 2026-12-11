@@ -21,12 +21,29 @@ this CLI.
 ```bash
 npm install --global @albro3459/codex-thread
 codex-thread doctor
-codex-thread install --skills codex
+codex-thread install --skills agents
 ```
 
-The skill installs under `${CODEX_HOME}/skills/codex-thread` when `CODEX_HOME`
-is set. Otherwise it installs under the current user's `.codex/skills` folder.
-An existing skill is kept unless you pass `--backup` or `--overwrite`.
+`install --skills` takes exactly one target:
+
+| Target | Used by | Installs | Removes if present |
+|---|---|---|---|
+| `agents` | Claude Code and Codex | `~/.agents/skills/codex-thread`, plus a `codex-thread` link to it in the Claude Code skills folder | the legacy Codex copy |
+| `claude` | Claude Code | `codex-thread` in the Claude Code skills folder | the shared and legacy Codex copies |
+| `codex` | Codex | `~/.agents/skills/codex-thread` | the Claude Code and legacy Codex copies |
+
+Claude Code reads skills from `${CLAUDE_CONFIG_DIR}/skills` when
+`CLAUDE_CONFIG_DIR` is set, otherwise from `~/.claude/skills`. Codex reads
+`~/.agents/skills` and the legacy `${CODEX_HOME}/skills` folder (`~/.codex/skills`
+when `CODEX_HOME` is unset). Each target removes the copies it doesn't use, so
+each tool loads only the copy you chose and Codex lists the skill once.
+
+Install always replaces `codex-thread` in place, whether the existing entry is a
+folder or a link. It only touches entries named `codex-thread` in those three
+skills folders. It never creates the Claude Code or Codex home. `agents` skips
+the Claude Code link when the Claude Code home is missing, and `claude` fails.
+Install refuses a symbolic link in the path to `~/.agents/skills` or the Claude
+Code skills folder.
 
 ## Find a thread
 
@@ -124,7 +141,9 @@ thread, turn, message, and activity records in chronological order. List and
 find return metadata only.
 
 Doctor and skill installation support human or JSON output. Schema commands
-print JSON.
+print JSON. Skill install JSON uses `codex-thread.skill-install.v2` and reports
+the `target`, the installed `destination`, whether it `replaced` an entry, the
+Claude Code `link` or null, the `removed` copies, and `warnings`.
 
 Messages contain normalized user and assistant content. Commands, file changes,
 plans, tool calls, web searches, subagent activity, and other items appear under
@@ -146,7 +165,7 @@ Available schemas are `thread.v1`, `list.v1`, `find.v1`, `jsonl-record.v1`,
 0  success
 1  unexpected failure
 2  thread or exact turn not found
-3  invalid arguments or install conflict
+3  invalid arguments or refused skill install
 4  Codex executable or app-server unavailable
 ```
 

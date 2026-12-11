@@ -1,6 +1,6 @@
 {
   "name": "@albro3459/codex-thread",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Read-only retrieval, tailing, and subagent inspection for local Codex threads",
   "author": "Alexander Brodsky",
   "license": "MIT",

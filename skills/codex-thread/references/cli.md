@@ -13,7 +13,7 @@ codex-thread tail THREAD_ID|codex://threads/THREAD_ID [--once] [--interval MS] [
 codex-thread participants THREAD_ID|codex://threads/THREAD_ID [--last-turn | --turn ID | --turn-limit N [--turn-offset N]] [--limit N] [--offset N] [--reverse] [--tree]
 codex-thread doctor
 codex-thread schema thread.v1|list.v1|find.v1|jsonl-record.v1|tail-record.v1|participants.v1|doctor.v1|error.v1
-codex-thread install --skills codex
+codex-thread install --skills agents|claude|codex
 ```
 
 List, find, and get accept `--format human|json|jsonl`. Doctor accepts human or
@@ -57,16 +57,28 @@ Errors are JSON on stderr:
 ```
 
 Exit codes are 0 for success, 1 for an unexpected failure, 2 for a missing
-thread or exact turn, 3 for invalid arguments or an install conflict, and 4
+thread or exact turn, 3 for invalid arguments or a refused skill install, and 4
 when `codex` or its app-server is unavailable.
 
 ## Install the bundled skill
 
 ```bash
+codex-thread install --skills agents
+codex-thread install --skills claude
 codex-thread install --skills codex
-codex-thread install --skills codex --backup
-codex-thread install --skills codex --overwrite
 ```
 
-The installer copies only the bundled `SKILL.md`, references, and
-`agents/openai.yaml`. It never silently replaces an existing destination.
+Pass exactly one target. `agents` serves both Claude Code and Codex: it
+installs `~/.agents/skills/codex-thread` and adds a `codex-thread` link to it
+in the Claude Code skills folder. `claude` installs only in the Claude Code
+skills folder (`${CLAUDE_CONFIG_DIR}/skills` or `~/.claude/skills`). `codex`
+installs only in `~/.agents/skills`.
+
+Each target replaces its own `codex-thread` entry in place and removes the
+copies the target doesn't use, including the legacy
+`${CODEX_HOME:-~/.codex}/skills/codex-thread`. The installer copies only the
+bundled `SKILL.md`, references, and `agents/openai.yaml`. It never touches
+other skills and never creates the Claude Code or Codex home. When the Claude
+Code home is missing, `agents` skips the link with a warning and `claude` fails.
+Install refuses a symbolic link in the path to `~/.agents/skills` or the Claude
+Code skills folder. JSON output uses `codex-thread.skill-install.v2`.

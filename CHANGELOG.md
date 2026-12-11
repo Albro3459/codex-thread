@@ -2,6 +2,22 @@
 
 Notable changes to `codex-thread`, by release.
 
+## 0.2.1
+
+- `install --skills` takes one target: `agents` (Claude Code and Codex),
+  `claude`, or `codex`
+- Install `agents` and `codex` in `~/.agents/skills`. `agents` also adds a
+  `codex-thread` link to the shared copy in the Claude Code skills folder
+- Remove `codex-thread` from the skills folders the target doesn't use,
+  including the legacy `${CODEX_HOME}/skills` copy
+- Always replace the existing skill in place and drop `--backup` and
+  `--overwrite`
+- Print what was installed, linked, and removed
+- Move skill install JSON to `codex-thread.skill-install.v2`
+- `installBundledSkill` and `resolveSkillInstallTarget` take the new targets.
+  `installBundledSkill` drops the `overwrite`, `backup`, and `randomBytes`
+  options
+
 ## 0.2.0
 
 - Follow stored thread changes through bounded or interactive polling

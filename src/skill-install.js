@@ -1,4 +1,3 @@
-import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -7,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { InvalidArgumentsError, SkillInstallationError } from "./errors.js"
 
 export const SKILL_NAME = "codex-thread"
+export const SKILL_TARGETS = Object.freeze(["agents", "claude", "codex"])
 export const SKILL_FILES = Object.freeze([
   "SKILL.md",
   "agents/openai.yaml",
@@ -14,13 +14,9 @@ export const SKILL_FILES = Object.freeze([
   "references/workflows.md",
 ])
 
+const SKILL_INSTALL_SCHEMA_VERSION = "codex-thread.skill-install.v2"
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const BUNDLED_SKILL_ROOT = path.join(PACKAGE_ROOT, "skills", SKILL_NAME)
-
-function pathIsInside(parent, child) {
-  const relative = path.relative(parent, child)
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
-}
 
 function exists(filePath) {
   try {
@@ -70,12 +66,15 @@ export function validateBundledSkill(sourceRoot = BUNDLED_SKILL_ROOT) {
   return root
 }
 
-export function resolveSkillInstallTarget(agent, {
+export function resolveSkillInstallTarget(target, {
   homeDirectory = os.homedir(),
   env = process.env,
 } = {}) {
-  if (agent !== "codex") {
-    throw new InvalidArgumentsError("Skill target must be codex.", { field: "agent", value: agent })
+  if (!SKILL_TARGETS.includes(target)) {
+    throw new InvalidArgumentsError("Skill target must be agents, claude, or codex.", {
+      field: "target",
+      value: target,
+    })
   }
   if (typeof homeDirectory !== "string" || homeDirectory.trim() === "") {
     throw new InvalidArgumentsError("homeDirectory must be a non-empty path.", {
@@ -84,18 +83,35 @@ export function resolveSkillInstallTarget(agent, {
   }
 
   const home = path.resolve(homeDirectory)
+  const claudeHome = env.CLAUDE_CONFIG_DIR
+    ? path.resolve(env.CLAUDE_CONFIG_DIR)
+    : path.join(home, ".claude")
   const codexHome = env.CODEX_HOME
     ? path.resolve(env.CODEX_HOME)
     : path.join(home, ".codex")
-  const skillsRoot = path.join(codexHome, "skills")
-  const destination = path.join(skillsRoot, SKILL_NAME)
-  if (!pathIsInside(skillsRoot, destination) || path.basename(destination) !== SKILL_NAME) {
-    throw new SkillInstallationError("The skill destination escaped the Codex skills directory.", {
-      skillsRoot,
-      destination,
-    })
+  const skillsRoots = Object.freeze({
+    agents: path.join(home, ".agents", "skills"),
+    claude: path.join(claudeHome, "skills"),
+    codex: path.join(codexHome, "skills"),
+  })
+  const entries = {
+    agents: path.join(skillsRoots.agents, SKILL_NAME),
+    claude: path.join(skillsRoots.claude, SKILL_NAME),
+    codex: path.join(skillsRoots.codex, SKILL_NAME),
   }
-  return Object.freeze({ agent, codexHome, skillsRoot, destination })
+
+  return Object.freeze({
+    target,
+    claudeHome,
+    skillsRoots,
+    destination: target === "claude" ? entries.claude : entries.agents,
+    link: target === "agents" ? entries.claude : null,
+    stale: Object.freeze(target === "agents"
+      ? [entries.codex]
+      : target === "claude"
+        ? [entries.agents, entries.codex]
+        : [entries.claude, entries.codex]),
+  })
 }
 
 function assertDirectoryChain(directory) {
@@ -109,35 +125,16 @@ function assertDirectoryChain(directory) {
     if (!exists(candidate)) continue
     const stat = fs.lstatSync(candidate)
     if (stat.isSymbolicLink()) {
-      throw new SkillInstallationError("The skill destination path contains a symbolic link.", {
+      throw new SkillInstallationError("The skills folder path contains a symbolic link.", {
         path: candidate,
       })
     }
     if (!stat.isDirectory()) {
-      throw new SkillInstallationError("A skill destination parent is not a directory.", {
+      throw new SkillInstallationError("A skills folder parent is not a directory.", {
         path: candidate,
       })
     }
   }
-}
-
-function assertSafeTarget(target) {
-  assertDirectoryChain(target.skillsRoot)
-  if (exists(target.destination)) {
-    const stat = fs.lstatSync(target.destination)
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      throw new SkillInstallationError("The existing skill destination must be a regular directory.", {
-        path: target.destination,
-      })
-    }
-  }
-}
-
-function uniqueSibling(destination, label, randomBytes = crypto.randomBytes) {
-  return path.join(
-    path.dirname(destination),
-    `.${SKILL_NAME}.${label}-${process.pid}-${randomBytes(4).toString("hex")}`,
-  )
 }
 
 function copySkill(source, destination) {
@@ -148,89 +145,65 @@ function copySkill(source, destination) {
   }
 }
 
-export function installBundledSkill(agent, {
+export function installBundledSkill(target, {
   homeDirectory = os.homedir(),
   env = process.env,
   sourceRoot = BUNDLED_SKILL_ROOT,
-  overwrite = false,
-  backup = false,
-  randomBytes = crypto.randomBytes,
 } = {}) {
   const source = validateBundledSkill(sourceRoot)
-  const target = resolveSkillInstallTarget(agent, { homeDirectory, env })
-  assertSafeTarget(target)
-  try {
-    fs.mkdirSync(target.skillsRoot, { recursive: true })
-  } catch (error) {
-    throw new SkillInstallationError("Unable to create the Codex skills directory.", {
-      skillsRoot: target.skillsRoot,
-    }, error)
-  }
-  assertSafeTarget(target)
-
-  const destinationExists = exists(target.destination)
-  if (destinationExists && !overwrite && !backup) {
-    throw new SkillInstallationError(
-      "The skill already exists. Pass --overwrite or --backup to replace it.",
-      { destination: target.destination, overwriteRequired: true },
-    )
+  const plan = resolveSkillInstallTarget(target, { homeDirectory, env })
+  const hasClaudeHome = exists(plan.claudeHome)
+  if (plan.target === "claude" && !hasClaudeHome) {
+    throw new SkillInstallationError("The Claude Code home does not exist.", {
+      path: plan.claudeHome,
+    })
   }
 
-  const temporary = uniqueSibling(target.destination, "install", randomBytes)
-  const displaced = destinationExists
-    ? uniqueSibling(target.destination, backup ? "backup" : "replace", randomBytes)
-    : null
-  let ownsTemporary = false
-  let movedDestination = false
-  let cleanupWarning = null
+  // Check every folder this run writes to before changing anything
+  const link = plan.link && hasClaudeHome ? plan.link : null
+  const stale = plan.stale.filter(exists)
+  assertDirectoryChain(path.dirname(plan.destination))
+  if (link) assertDirectoryChain(path.dirname(link))
+  for (const entry of stale) {
+    // T3 Code points CODEX_HOME at a shadow home whose skills folder is a link
+    if (path.dirname(entry) !== plan.skillsRoots.codex) assertDirectoryChain(path.dirname(entry))
+  }
 
+  const replaced = exists(plan.destination)
   try {
-    if (exists(temporary) || (displaced && exists(displaced))) {
-      throw new SkillInstallationError("Unable to create a unique installation path.", {
-        temporary,
-        displaced,
-      })
-    }
-    fs.mkdirSync(temporary)
-    ownsTemporary = true
-    copySkill(source, temporary)
-    if (displaced) {
-      fs.renameSync(target.destination, displaced)
-      movedDestination = true
-    }
-    fs.renameSync(temporary, target.destination)
-    ownsTemporary = false
-    if (displaced && !backup) {
-      try {
-        fs.rmSync(displaced, { recursive: true })
-      } catch {
-        cleanupWarning = {
-          code: "OLD_SKILL_NOT_REMOVED",
-          message: "The old skill was kept because cleanup failed.",
-          details: { path: displaced },
-        }
-      }
+    // Remove stale copies first in case a Codex skills folder links to the install folder
+    for (const entry of stale) fs.rmSync(entry, { recursive: true, force: true })
+    fs.mkdirSync(path.dirname(plan.destination), { recursive: true })
+    fs.rmSync(plan.destination, { recursive: true, force: true })
+    copySkill(source, plan.destination)
+    if (link) {
+      fs.mkdirSync(path.dirname(link), { recursive: true })
+      fs.rmSync(link, { recursive: true, force: true })
+      // Junctions need no admin rights on Windows. Other platforms ignore the type
+      fs.symlinkSync(plan.destination, link, "junction")
     }
   } catch (error) {
-    if (ownsTemporary && exists(temporary)) fs.rmSync(temporary, { recursive: true })
-    if (movedDestination && !exists(target.destination) && exists(displaced)) {
-      fs.renameSync(displaced, target.destination)
-    }
-    if (error instanceof SkillInstallationError) throw error
     throw new SkillInstallationError("Unable to install the bundled skill.", {
       source,
-      destination: target.destination,
-      backupPath: backup ? displaced : null,
+      destination: plan.destination,
     }, error)
   }
 
   return Object.freeze({
-    schemaVersion: "codex-thread.skill-install.v1",
+    schemaVersion: SKILL_INSTALL_SCHEMA_VERSION,
     skill: SKILL_NAME,
-    destination: target.destination,
-    backupPath: backup || cleanupWarning ? displaced : null,
-    replaced: destinationExists,
-    warnings: cleanupWarning ? [cleanupWarning] : [],
+    target: plan.target,
+    destination: plan.destination,
+    replaced,
+    link: link ? { path: link, target: plan.destination } : null,
+    removed: stale,
+    warnings: plan.link && !link
+      ? [{
+          code: "CLAUDE_HOME_MISSING",
+          message: "Skipped the Claude Code link because the Claude Code home does not exist.",
+          details: { path: plan.claudeHome },
+        }]
+      : [],
   })
 }
 

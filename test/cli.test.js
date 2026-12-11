@@ -108,8 +108,6 @@ test("dispatches list, find, and get options through the injected client", async
     lastTurn: false,
     once: false,
     tree: false,
-    overwrite: false,
-    backup: false,
     help: false,
     version: false,
     seen: new Set(["format", "limit", "offset", "reverse"]),

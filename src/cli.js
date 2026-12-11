@@ -22,7 +22,7 @@ import {
   formatThreadJsonl,
 } from "./output.js"
 import { formatBundledSchema } from "./schema.js"
-import { installBundledSkill } from "./skill-install.js"
+import { SKILL_TARGETS, installBundledSkill } from "./skill-install.js"
 import { normalizeTailOptions } from "./tail.js"
 import { VERSION } from "./version.js"
 
@@ -38,6 +38,7 @@ const COMMANDS = new Set([
 ])
 const FORMATS = new Set(["human", "json", "jsonl"])
 const NEGATIVE_NUMBER = /^-\d/u
+const INSTALL_USAGE = "Usage: codex-thread install --skills agents|claude|codex"
 
 const OPTIONS = Object.freeze({
   "--format": { key: "format", value: true },
@@ -57,8 +58,6 @@ const OPTIONS = Object.freeze({
   "--last-turn": { key: "lastTurn", value: false },
   "--once": { key: "once", value: false },
   "--tree": { key: "tree", value: false },
-  "--overwrite": { key: "overwrite", value: false },
-  "--backup": { key: "backup", value: false },
 })
 
 const ALLOWED_OPTIONS = Object.freeze({
@@ -79,7 +78,7 @@ const ALLOWED_OPTIONS = Object.freeze({
   ]),
   doctor: new Set(["format"]),
   schema: new Set(),
-  install: new Set(["format", "skills", "overwrite", "backup"]),
+  install: new Set(["format", "skills"]),
 })
 
 function optionValue(argv, index, option) {
@@ -88,7 +87,10 @@ function optionValue(argv, index, option) {
     throw new InvalidArgumentsError(`${option} does not accept a negative value.`, { option, value })
   }
   if (value === undefined || value === "" || value.startsWith("-")) {
-    throw new InvalidArgumentsError(`Missing value for ${option}.`, { option })
+    throw new InvalidArgumentsError(
+      option === "--skills" ? INSTALL_USAGE : `Missing value for ${option}.`,
+      { option },
+    )
   }
   return value
 }
@@ -114,8 +116,6 @@ export function parseCliArgs(argv = []) {
     lastTurn: false,
     once: false,
     tree: false,
-    overwrite: false,
-    backup: false,
     help: false,
     version: false,
     seen: new Set(),
@@ -135,7 +135,10 @@ export function parseCliArgs(argv = []) {
     const definition = OPTIONS[value]
     if (definition) {
       if (parsed.seen.has(definition.key)) {
-        throw new InvalidArgumentsError(`${value} can only be supplied once.`, { option: value })
+        throw new InvalidArgumentsError(
+          definition.key === "skills" ? INSTALL_USAGE : `${value} can only be supplied once.`,
+          { option: value },
+        )
       }
       parsed.seen.add(definition.key)
       if (definition.value) {
@@ -214,12 +217,18 @@ Usage:
   codex-thread participants THREAD [--last-turn | --turn ID | --turn-limit N --turn-offset N] [--limit N] [--offset N] [--reverse] [--tree]
   codex-thread doctor
   codex-thread schema NAME
-  codex-thread install --skills codex [--overwrite | --backup]
+  codex-thread install --skills agents|claude|codex
 
 Shared options:
   --format human|json|jsonl
   -h, --help
   -v, --version
+
+Skill targets (pick one):
+  agents  Claude Code and Codex. Installs in ~/.agents/skills and links Claude Code to it
+  claude  Claude Code only. Installs in the Claude Code skills folder
+  codex   Codex only. Installs in ~/.agents/skills
+Install replaces this skill in place and removes its copies from the other skills folders.
 
 THREAD may be a Codex thread ID or codex://threads/<thread-id>.
 Machine errors are JSON on stderr.
@@ -269,25 +278,19 @@ export async function run(parsed, {
   }
 
   if (parsed.command === "install") {
-    requireArgs(parsed, 0, "codex-thread install --skills codex")
-    if (parsed.skills !== "codex") {
-      throw new InvalidArgumentsError("--skills must be codex.", {
+    if (parsed.args.length > 0 || !SKILL_TARGETS.includes(parsed.skills)) {
+      throw new InvalidArgumentsError(INSTALL_USAGE, {
         field: "skills",
-        value: parsed.skills,
+        value: parsed.skills ?? null,
+        arguments: parsed.args,
       })
     }
-    if (parsed.overwrite && parsed.backup) {
-      throw new InvalidArgumentsError("--overwrite cannot be combined with --backup.", {
-        field: "overwrite",
-      })
-    }
-    const result = installBundledSkill("codex", {
-      overwrite: parsed.overwrite,
-      backup: parsed.backup,
-    })
+    const result = installBundledSkill(parsed.skills)
     const human = [
       `Installed ${result.skill} at ${result.destination}`,
-      ...result.warnings.map((warning) => `Warning: ${warning.message} ${warning.details.path}`),
+      ...(result.link ? [`Linked ${result.link.path} -> ${result.link.target}`] : []),
+      ...result.removed.map((entry) => `Removed ${entry}`),
+      ...result.warnings.map((warning) => `Warning: ${warning.message} (${warning.details.path})`),
     ].join("\n")
     write(stdout, format === "json" ? JSON.stringify(result, null, 2) : human)
     return EXIT_CODES.SUCCESS
